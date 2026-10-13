@@ -108,6 +108,10 @@ class TileInfo:
     # one region: two regions each have their own iX/iY origin, so mixing them
     # collapses several mosaics into one sparse grid.
     region: str = ""
+    # OME-Zarr tiles: filepath is the image group, plane the index into its
+    # full-resolution array; the pixel size comes with the data.
+    plane: Optional[Tuple[int, ...]] = None
+    pixel_size_um: Optional[float] = None
 
 
 def parse_filename(filepath: str) -> Optional[TileInfo]:
@@ -416,8 +420,20 @@ class ExperimentGrid:
         return tiles[0] if tiles else None
 
 
+def _load(info: TileInfo) -> np.ndarray:
+    """The tile's pixels as stored: a TIFF file or one plane of an OME-Zarr image."""
+    if info.plane is None:
+        return tif.imread(info.filepath)
+    from .ngff import read_plane
+    return read_plane(info.filepath, info.plane)
+
+
 def _read_tile(info: TileInfo) -> np.ndarray:
-    return _apply_frame_transform(tif.imread(info.filepath))
+    return _apply_frame_transform(_load(info))
+
+
+def _has_zarr_tiles(grid: "ExperimentGrid") -> bool:
+    return any(t.plane is not None for tiles in grid.lookup.values() for t in tiles)
 
 
 # ---------------------------------------------------------------------------
@@ -958,13 +974,13 @@ class _NumpyReader:
             if tile is None:
                 h, w = self._metadata.size
                 return np.zeros((h, w), dtype=self._metadata.pixel_dtype)
-            img = _apply_frame_transform(tif.imread(tile.filepath))
+            img = _read_tile(tile)
             return img[..., plane] if img.ndim == 3 else img
         tile = self._tiles.get((series, c))
         if tile is None:
             h, w = self._metadata.size
             return np.zeros((h, w), dtype=self._metadata.pixel_dtype)
-        img = _apply_frame_transform(tif.imread(tile.filepath))
+        img = _read_tile(tile)
         if img.ndim == 3 and img.shape[2] in (3, 4):
             img = np.dot(img[..., :3], [0.299, 0.587, 0.114]).astype(np.uint16)
         return img
@@ -1009,7 +1025,7 @@ def _build_numpy_reader(
                 tiles_dict[(pos_idx, c_local)] = best
 
                 if ref_size is None:
-                    img = _apply_frame_transform(tif.imread(best.filepath))
+                    img = _read_tile(best)
                     is_rgb = img.ndim == 3 and img.shape[2] in (3, 4)
                     ref_size = img.shape[:2]
                     ref_dtype = img[..., 0].dtype if is_rgb else img.dtype
@@ -1043,7 +1059,7 @@ def _select_best_z_tile(tiles: List[TileInfo]) -> TileInfo:
         return tiles[0]
     best_tile, best_score = tiles[0], -1.0
     for t in tiles:
-        img = _apply_frame_transform(tif.imread(t.filepath))
+        img = _read_tile(t)
         score = _focus_measure(img)
         if score > best_score:
             best_score, best_tile = score, t
