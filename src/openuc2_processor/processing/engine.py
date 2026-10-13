@@ -961,6 +961,17 @@ class _NumpyMetadata:
     def pixel_dtype(self):
         return self._dtype
 
+    @property
+    def origin(self):
+        return self._positions.min(axis=0)
+
+    @property
+    def centers(self):
+        return self._positions + self._size / 2
+
+    def tile_size(self, i):
+        return self._size
+
 
 class _NumpyReader:
     """Minimal ashlar-compatible Reader backed by ImSwitch TileInfo file paths."""
@@ -1073,6 +1084,39 @@ def _select_best_z_tile(tiles: List[TileInfo]) -> TileInfo:
     return best_tile
 
 
+def _ashlar_reg():
+    """ashlar's registration module, ashlarUC2 preferred.
+
+    ashlarUC2 >= 1.18.5 is needed with scikit-image >= 0.26 (older releases use
+    ``skimage.restoration.uft`` and ``phase_cross_correlation(return_error=...)``).
+    """
+    import importlib
+
+    for pkg in ("ashlarUC2", "ashlar"):
+        try:
+            return importlib.import_module(f"{pkg}.reg")
+        except Exception as exc:
+            print(f"  Could not import {pkg}: {exc}")
+    raise RuntimeError("Neither ashlarUC2 nor ashlar could be imported. "
+                       "Install with: pip install ashlarUC2")
+
+
+def _overlap_ok(reader: "_NumpyReader") -> bool:
+    """Print the expected tile overlap; False when no two tiles overlap."""
+    meta = reader.metadata
+    pos, size = np.asarray(meta.positions, dtype=float), np.asarray(meta.size, dtype=float)
+    print(f"  Tile size: {tuple(int(v) for v in size)} px  pixel_size: {meta.pixel_size} um/px")
+    overlaps = [float(np.min(size - np.abs(pos[j] - pos[i])))
+                for i in range(len(pos)) for j in range(i + 1, len(pos))
+                if np.abs(pos[j] - pos[i]).sum() > 0 and np.all(np.abs(pos[j] - pos[i]) < size)]
+    if len(pos) > 1 and not overlaps:
+        print("  ERROR: No tile pairs share any pixel overlap - ashlar needs overlapping tiles.")
+        return False
+    if overlaps:
+        print(f"  Min expected tile overlap: {min(overlaps):.1f} px  ({len(overlaps)} pair(s))")
+    return True
+
+
 def build_ashlar_stitched(
     grid: ExperimentGrid,
     out_dir: str,
@@ -1080,154 +1124,54 @@ def build_ashlar_stitched(
     maximum_shift: float = 50.0,
     align_channel: int = 0,
 ) -> List[str]:
-    """Stitch tiles per timepoint using ashlarUC2's edge aligner."""
-    process_images = None
-    build_imswitch_reader = None
+    """Stitch tiles per timepoint: ashlar registers the overlaps and assembles the mosaic.
 
-    for _pkg in ("ashlarUC2", "ashlar"):
-        try:
-            _mod = __import__(f"{_pkg}.scripts.ashlar", fromlist=["process_images"])
-            process_images = getattr(_mod, "process_images", None)
-            build_imswitch_reader = getattr(_mod, "build_imswitch_reader", None)
-            if process_images is not None:
-                print(f"  Using {_pkg} (build_imswitch_reader={'yes' if build_imswitch_reader else 'no'})")
-                break
-        except Exception as _exc:
-            print(f"  Could not import {_pkg}: {_exc}")
-
-    if process_images is None:
-        raise RuntimeError(
-            "Neither ashlarUC2 nor ashlar could be imported. "
-            "Install with: pip install ashlarUC2"
-        )
-
+    Uses ashlar's library API (EdgeAligner, Mosaic) on the plugin's own reader, so
+    TIFF and OME-Zarr tiles and the frame transform work the same way, whatever
+    the ashlar version's command-line helpers accept.
+    """
+    reg = _ashlar_reg()
     print("\n=== Building ashlar-stitched OME-TIFFs (sub-pixel alignment) ===")
     print(f"  pixel_size={pixel_size} um  maximum_shift={maximum_shift} um  "
           f"align_channel={align_channel}")
     os.makedirs(out_dir, exist_ok=True)
-
     files_written: List[str] = []
 
     for tp in grid.timepoints:
         print(f"\n  --- Timepoint {tp} ---")
-
-        selected_paths: List[str] = []
-        for ix in grid.ix_positions:
-            for iy in grid.iy_positions:
-                for ci in grid.c_indices:
-                    z_tiles = grid.get_tiles(tp, ix, iy, ci)
-                    if not z_tiles:
-                        continue
-                    best = _select_best_z_tile(sorted(z_tiles, key=lambda t: t.z))
-                    selected_paths.append(best.filepath)
-
-        if not selected_paths:
-            print(f"  Skipping timepoint {tp}: no tiles found.")
+        reader = _build_numpy_reader(grid, tp, grid.c_indices, pixel_size)
+        if reader is None or not _overlap_ok(reader):
+            print(f"  Skipping timepoint {tp}.")
             continue
-
-        n_channels = len(grid.c_indices)
-        n_positions = len(grid.ix_positions) * len(grid.iy_positions)
-        print(f"  {len(selected_paths)} tiles selected  "
-              f"({n_positions} XY positions x {n_channels} channel(s))")
-
-        out_file = os.path.join(out_dir, f"ashlar_stitched_t{tp:04d}.ome.tif")
-        print(f"  Output -> {os.path.basename(out_file)}")
-
-        if build_imswitch_reader is not None and not frame_transform_active() \
-                and not _has_zarr_tiles(grid):   # that reader opens TIFF files itself
-            try:
-                reader = build_imswitch_reader(selected_paths, pixel_size=pixel_size)
-                filepaths_arg = [reader]
-            except Exception as exc:
-                print(f"  WARNING: build_imswitch_reader failed ({exc}), falling back to numpy reader")
-                import traceback
-                traceback.print_exc()
-                reader = _build_numpy_reader(grid, tp, grid.c_indices, pixel_size)
-                if reader is None:
-                    print(f"  Skipping timepoint {tp}: no tiles for reader construction.")
-                    continue
-                filepaths_arg = [reader]
-        else:
-            print("  Using built-in numpy reader (ashlar reader unavailable or frame transform active)")
-            reader = _build_numpy_reader(grid, tp, grid.c_indices, pixel_size)
-            if reader is None:
-                print(f"  Skipping timepoint {tp}: no tiles for reader construction.")
-                continue
-            filepaths_arg = [reader]
-
-        _meta = reader.metadata
-        _pos = np.asarray(_meta.positions, dtype=float)
-        _sz = np.asarray(_meta.size, dtype=float)
-        _ps = float(_meta.pixel_size)
-        print(f"  Tile size: {tuple(int(v) for v in _sz)} px  "
-              f"pixel_size: {_ps} um/px  FOV: {_sz * _ps} um")
-        if len(_pos) > 1:
-            _min_ov = np.inf
-            _n_overlapping = 0
-            for _ii in range(len(_pos)):
-                for _jj in range(_ii + 1, len(_pos)):
-                    _diff_px = np.abs(_pos[_jj] - _pos[_ii])
-                    if _diff_px.sum() > 0 and np.all(_diff_px < _sz):
-                        _ov = float(np.min(_sz - _diff_px))
-                        _min_ov = min(_min_ov, _ov)
-                        _n_overlapping += 1
-            if _min_ov == np.inf:
-                print(
-                    "  ERROR: No tile pairs share any pixel overlap - ashlar requires "
-                    "overlapping tiles for edge registration."
-                )
-                continue
-            else:
-                print(f"  Min expected tile overlap: {_min_ov:.1f} px  ({_n_overlapping} overlapping pair(s))")
-                if _min_ov < 50:
-                    print(f"  WARNING: Very small tile overlap ({_min_ov:.0f} px).")
-
         try:
-            result = process_images(
-                filepaths=filepaths_arg,
-                output=out_file,
-                align_channel=align_channel,
-                flip_x=False,
-                flip_y=False,
-                flip_mosaic_x=False,
-                flip_mosaic_y=False,
-                output_channels=None,
-                maximum_shift=maximum_shift,
-                stitch_alpha=0.01,
-                maximum_error=None,
-                filter_sigma=0,
-                pyramid=out_file.endswith(".ome.tif") or out_file.endswith(".ome.tiff"),
-                tile_size=1024,
-                ffp=None,
-                dfp=None,
-                barrel_correction=0,
-                plates=False,
-                quiet=False,
-            )
-        except (ValueError, Exception) as exc:
-            _emsg = str(exc)
-            if "high <= 0" in _emsg or "low >= high" in _emsg:
-                print(f"  ERROR: Ashlar edge-registration failed ('{_emsg}') - possible overlap issue.")
-            else:
-                print(f"  ERROR during ashlar processing for tp={tp}: {exc}")
+            aligner = reg.EdgeAligner(reader, channel=align_channel, max_shift=maximum_shift,
+                                      alpha=0.01, filter_sigma=0, verbose=True)
+            aligner.run()
+            mosaic = reg.Mosaic(aligner, aligner.mosaic_shape, verbose=True)
+            planes = np.stack([mosaic.assemble_channel(c)
+                               for c in range(reader.metadata.num_channels)])
+        except Exception as exc:
+            print(f"  ERROR during ashlar processing for tp={tp}: {exc}")
             import traceback
             traceback.print_exc()
             continue
 
-        if result and result != 0:
-            print(f"  WARNING: ashlar returned non-zero status {result} for tp={tp}")
-        elif os.path.isfile(out_file):
-            print(f"  Written: {out_file}")
-            files_written.append(out_file)
-            rgb_path = out_file[:-8] + "_rgb.tif" if out_file.endswith(".ome.tif") else out_file + "_rgb.tif"
-            try:
-                if _save_rgb_from_multichannel(out_file, rgb_path):
-                    print(f"  RGB: {os.path.basename(rgb_path)}")
-                    files_written.append(rgb_path)
-            except Exception as _rgb_exc:
-                print(f"  WARNING: RGB merge failed: {_rgb_exc}")
-        else:
-            print(f"  WARNING: ashlar reported success but output file is missing: {out_file}")
+        out_file = os.path.join(out_dir, f"ashlar_stitched_t{tp:04d}.ome.tif")
+        names = list(grid.channels)
+        if reader._is_rgb:
+            names = [f"{n}_{s}" for n in names for s in "RGB"]
+        tif.imwrite(out_file, planes, ome=True, compression="zlib",
+                    metadata={"axes": "CYX", "PhysicalSizeX": pixel_size,
+                              "PhysicalSizeY": pixel_size, "Channel": {"Name": names}})
+        print(f"  Written: {out_file}  shape={planes.shape}")
+        files_written.append(out_file)
+        rgb_path = out_file[:-8] + "_rgb.tif"
+        try:
+            if _save_rgb_from_multichannel(out_file, rgb_path):
+                print(f"  RGB: {os.path.basename(rgb_path)}")
+                files_written.append(rgb_path)
+        except Exception as _rgb_exc:
+            print(f"  WARNING: RGB merge failed: {_rgb_exc}")
 
     print(f"\n  Ashlar outputs in: {out_dir}")
     if not files_written:

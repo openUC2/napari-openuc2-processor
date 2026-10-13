@@ -36,7 +36,7 @@ dependencies = [
     "tifffile",
     "zarr",   # OME-Zarr input (plain zarr; not ome-zarr, see the note below)
     "requests",
-    "ashlarUC2",
+    "ashlarUC2>=1.18.5",   # scikit-image >= 0.26 compatible
     "matplotlib",
     "NanoImagingPack",
 ]

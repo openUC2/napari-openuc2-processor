@@ -75,3 +75,22 @@ def test_a_single_image_folder_is_one_tile(tmp_path):
     assert ngff.find_images(str(tmp_path)) == [tmp_path / "x.ome.zarr"]
     tiles = engine.discover_any(str(tmp_path / "x.ome.zarr"))
     assert len(tiles) == 1 and tiles[0].region == "" and tiles[0].plane == (0, 0, 0)
+
+
+def test_ashlar_stitches_ome_zarr_tiles(tmp_path):
+    """Overlapping textured tiles: ashlar imports (any scikit-image) and stitches them."""
+    pytest.importorskip("ashlarUC2")
+    texture = (np.random.default_rng(5).random((90, 90)) * 4000).astype(np.uint16)
+    size, step = 50, 40                                   # px; 10 px overlap
+    for i, (gy, gx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+        tile = texture[gy * step:gy * step + size, gx * step:gx * step + size]
+        _image(tmp_path / f"r_{i:04d}_img.ome.zarr", tile[None, None, None], (gx * step * PX,
+               gy * step * PX), {"node": "img", "position": "r", "tile": f"{i:04d}"},
+               channels=("LED",))
+    out = os.path.join(str(tmp_path), "converted")
+    results = run_processors(str(tmp_path), keys=["ashlar"], params=ProcessParams(output_dir=out))
+    assert len(results["ashlar"]) == 1
+    stitched = tif.imread(results["ashlar"][0])
+    assert stitched.shape[-2:] == (90, 90)
+    inner, truth = stitched.reshape(90, 90)[5:85, 5:85].astype(float), texture[5:85, 5:85]
+    assert np.corrcoef(inner.ravel(), truth.ravel())[0, 1] > 0.99   # sub-pixel placement
