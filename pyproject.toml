@@ -48,12 +48,11 @@ Homepage = "https://github.com/openUC2/napari-openuc2-processor"
 "User Support" = "https://github.com/openUC2/napari-openuc2-processor/issues"
 
 [project.optional-dependencies]
-# NOTE: OME-Zarr layer viewing is intentionally NOT a dependency here.
+# NOTE: napari-ome-zarr is intentionally NOT a dependency here.
 # napari-ome-zarr -> ome-zarr -> fsspec[s3] -> s3fs, and on Python 3.13/3.14 the
 # resolver can land on the ancient s3fs 0.3.5 which fails to build
-# (configparser.SafeConfigParser was removed). If you want to view .zarr in
-# napari, install it separately in an env where it resolves, e.g.:
-#     pip install "napari-ome-zarr" "s3fs>=2024"
+# (configparser.SafeConfigParser was removed). Local OME-Zarr and OME-TIFF open
+# through openuc2_processor.ome_layers with plain zarr + tifffile instead.
 testing = ["pytest", "npe2"]
 
 [project.entry-points."napari.manifest"]

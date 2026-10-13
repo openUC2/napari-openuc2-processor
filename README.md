@@ -9,6 +9,8 @@ pip install -e .
 napari --plugin openuc2-processor 13457227.zarr
 napari --plugin openuc2-processor "http://HOST:PORT/imswitch/api/FileManager/download/recordings/exp.ome.zarr"
 napari --plugin openuc2-processor /path/to/local/tiles
+# show a local OME-Zarr / OME-TIFF (pixel size, stage position, channels):
+napari --plugin openuc2-processor /path/to/run/stitched.ome.tif
 ```
 
 ## Features
@@ -19,6 +21,10 @@ napari --plugin openuc2-processor /path/to/local/tiles
   - Configurable storage directory (default `~/Downloads`, "Change…" button).
   - Progress bar with **Start / Stop / Restart**.
   - Optional "load into napari as a stack/layer when done".
+- **OME viewing** without napari-ome-zarr: a local OME-Zarr (image, plate or
+  folder of images) or OME-TIFF opens with its pixel size, stage position,
+  channel names and colours, display range and resolution pyramid, so the
+  tiles of an ImSwitch run line up as a mosaic. The pixels are read lazily.
 - **Dataset Processor** widget — a GUI over the ImSwitch tile-conversion engine
   (composite, stitch, mip, mip-composite, focus, tile-config, timelapse,
   timelapse-mip, ashlar). Pick an input folder, select modes, run, and

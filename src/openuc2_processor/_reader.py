@@ -5,12 +5,18 @@ reading layers, the reader opens the **Dataset Downloader** docked widget
 pre-filled with ``<source>`` (so the user gets progress / stop / restart /
 storage-folder / load-as-stack controls), and returns the ``[(None,)]``
 "no layers added" sentinel.
+
+A local OME-Zarr or OME-TIFF is shown instead, with pixel size, stage
+position, channel names and colours (``ome_layers``), so the plugin also
+opens ImSwitch output without napari-ome-zarr.
 """
 
 from __future__ import annotations
 
 import os
 import re
+
+from .ome_layers import is_ome, read_ome
 
 _URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 _ID_RE = re.compile(r"^\d+(?:\.[\w.]+)?$")
@@ -39,7 +45,15 @@ def napari_get_reader(path):
     candidate = path[0] if isinstance(path, (list, tuple)) and path else path
     if not _is_handled(candidate):
         return None
+    if is_ome(candidate) and os.path.exists(candidate):
+        return ome_reader
     return reader_function
+
+
+def ome_reader(path):
+    """Layers of a local OME-Zarr / OME-TIFF."""
+    source = path[0] if isinstance(path, (list, tuple)) and path else path
+    return read_ome(source) or [(None,)]
 
 
 def reader_function(path):
