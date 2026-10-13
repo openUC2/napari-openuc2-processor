@@ -8,7 +8,7 @@ automatically.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional
 
 from . import engine
@@ -165,8 +165,11 @@ def run_processors(
     if not tiles:
         raise RuntimeError(
             f"No ImSwitch tiles found under {input_dir}. Expected files named "
-            "t<date>_x..._y..._z..._c..._<channel>_i..._p....tif"
+            "t<date>_x..._y..._z..._c..._<channel>_i..._p....tif or OME-Zarr images"
         )
+    sizes = {t.pixel_size_um for t in tiles}
+    if params.pixel_size == ProcessParams.pixel_size and len(sizes) == 1 and None not in sizes:
+        params = replace(params, pixel_size=sizes.pop())   # OME-Zarr says what it is
     # One grid per scan region. Grid indices are region-local, so a single grid
     # over several regions produced one sparse mosaic instead of several correct
     # ones. Single-region runs keep the previous flat output layout.

@@ -9,6 +9,9 @@ them into napari.  The logic is otherwise unchanged.
 Filename convention produced by ImSwitch OMEWriter._write_individual_tiff:
     t{YYYYMMDD_HHMMSS}_x{X}_y{Y}_z{Z}_c{cIdx}_{channelName}_i{iter}_p{power}.tif
     X, Y, Z are microns * 1000 (integer, sub-micron precision).
+
+OME-Zarr input (ImSwitch Aufgaben runs, any OME-NGFF image) is read by
+``ngff.py`` into the same ``TileInfo`` records, one per plane.
 """
 
 from __future__ import annotations
@@ -378,6 +381,10 @@ def discover_any(input_dir: str, protocol_json: Optional[str] = None) -> List[Ti
         if os.path.isdir(nested):
             print(f"Descending into tiles/ under: {input_dir}")
             return discover_any(nested, protocol_json)
+        from . import ngff
+        if ngff.find_images(input_dir):
+            print(f"Reading OME-Zarr images under: {input_dir}")
+            return ngff.discover_ngff(input_dir)
     return discover_tiles(input_dir, protocol_json=protocol_json)
 
 
@@ -1126,7 +1133,8 @@ def build_ashlar_stitched(
         out_file = os.path.join(out_dir, f"ashlar_stitched_t{tp:04d}.ome.tif")
         print(f"  Output -> {os.path.basename(out_file)}")
 
-        if build_imswitch_reader is not None and not frame_transform_active():
+        if build_imswitch_reader is not None and not frame_transform_active() \
+                and not _has_zarr_tiles(grid):   # that reader opens TIFF files itself
             try:
                 reader = build_imswitch_reader(selected_paths, pixel_size=pixel_size)
                 filepaths_arg = [reader]
@@ -1234,6 +1242,9 @@ def build_ashlar_stitched(
 def write_tile_configuration(grid: ExperimentGrid, out_dir: str) -> List[str]:
     """Write Fiji-compatible TileConfiguration.txt files (one per channel/timepoint)."""
     print("\n=== Writing TileConfiguration.txt (Fiji) ===")
+    if _has_zarr_tiles(grid):
+        print("  Skipped: TileConfiguration lists TIFF files; these tiles are OME-Zarr planes")
+        return []
     os.makedirs(out_dir, exist_ok=True)
     written: List[str] = []
 
