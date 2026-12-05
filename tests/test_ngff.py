@@ -94,3 +94,26 @@ def test_ashlar_stitches_ome_zarr_tiles(tmp_path):
     assert stitched.shape[-2:] == (90, 90)
     inner, truth = stitched.reshape(90, 90)[5:85, 5:85].astype(float), texture[5:85, 5:85]
     assert np.corrcoef(inner.ravel(), truth.ravel())[0, 1] > 0.99   # sub-pixel placement
+
+
+def test_multiview_stitches_ome_zarr_tiles_in_the_stage_frame(tmp_path):
+    """Pixel size from the tiles; the mosaic keeps their stage frame, so it
+    overlays the raw tiles in napari."""
+    pytest.importorskip("multiview_stitcher")
+    texture = (np.random.default_rng(5).random((90, 90)) * 4000).astype(np.uint16)
+    size, step, origin = 50, 40, (100.0, 50.0)            # px, px, µm (x, y)
+    for i, (gy, gx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+        tile = texture[gy * step:gy * step + size, gx * step:gx * step + size]
+        _image(tmp_path / f"r_{i:04d}_img.ome.zarr", tile[None, None, None],
+               (origin[0] + gx * step * PX, origin[1] + gy * step * PX),
+               {"node": "img", "position": "r", "tile": f"{i:04d}"}, channels=("LED",))
+    out = os.path.join(str(tmp_path), "converted")
+    (store,) = run_processors(str(tmp_path), keys=["multiview"],
+                              params=ProcessParams(output_dir=out))["multiview"]
+    group = zarr.open_group(store, mode="r")
+    scale, translation = group.attrs["multiscales"][0]["datasets"][0]["coordinateTransformations"]
+    assert scale["scale"][-2:] == [PX, PX]
+    assert translation["translation"][-2:] == pytest.approx([origin[1], origin[0]], abs=PX)
+    stitched = group["0"][0, 0].astype(float)
+    assert stitched.shape == (90, 90)
+    assert np.corrcoef(stitched[5:85, 5:85].ravel(), texture[5:85, 5:85].ravel())[0, 1] > 0.99

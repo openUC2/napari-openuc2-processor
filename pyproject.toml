@@ -10,7 +10,7 @@ name = "openuc2-processor"
 version = "0.1.1"
 description = "Download and process openUC2 / ImSwitch microscopy datasets in napari"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"   # multiview-stitcher needs 3.11
 license = { text = "MIT" }
 authors = [{ name = "openUC2" }]
 keywords = ["napari", "openUC2", "ImSwitch", "microscopy", "stitching"]
@@ -22,8 +22,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Image Processing",
@@ -36,6 +34,8 @@ dependencies = [
     "tifffile",
     "zarr",   # OME-Zarr input (plain zarr; not ome-zarr, see the note below)
     "requests",
+    # Default stitcher: chunked fusion into OME-Zarr. Pre-alpha API; built against 0.1.65.
+    "multiview-stitcher>=0.1.65",
     "ashlarUC2>=1.18.5",   # scikit-image >= 0.26 compatible
     "matplotlib",
     "NanoImagingPack",

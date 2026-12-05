@@ -11,7 +11,7 @@ import os
 from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional
 
-from . import engine
+from . import engine, multiview
 from .engine import ExperimentGrid
 
 
@@ -20,9 +20,10 @@ class ProcessParams:
     """User-tunable parameters shared across processors."""
     output_dir: Optional[str] = None      # default: <input>/converted
     protocol_json: Optional[str] = None   # auto-detected when None
-    pixel_size: float = 1.0               # microns/pixel (ashlar)
-    maximum_shift: float = 50.0           # microns (ashlar)
-    align_channel: int = 0                # ashlar alignment channel
+    pixel_size: float = 1.0               # microns/pixel (stitchers)
+    maximum_shift: float = 50.0           # microns a tile may move from its stage position
+    align_channel: int = 0                # channel the overlaps are registered on
+    register: bool = True                 # multiview: register overlaps, else stage positions
     # Per-frame preprocessing applied to every tile (all modes).
     flip_x: bool = False                  # mirror left-right
     flip_y: bool = False                  # mirror up-down
@@ -37,7 +38,7 @@ class Processor:
     description: str                      # tooltip
     subdir: str                           # output sub-folder name
     run: Callable[[ExperimentGrid, str, ProcessParams], List[str]]
-    needs_ashlar_params: bool = False     # show pixel-size/shift/align controls
+    needs_stitch_params: bool = False     # show pixel-size/shift/align controls
 
 
 # -- per-mode run wrappers --------------------------------------------------
@@ -75,6 +76,16 @@ def _run_timelapse_mip(grid, out, params):
     return engine.build_timelapse(grid, out, use_mip=True)
 
 
+def _run_multiview(grid, out, params):
+    return multiview.build_multiview_stitched(
+        grid, out,
+        pixel_size=params.pixel_size,
+        register=params.register,
+        maximum_shift=params.maximum_shift,
+        align_channel=params.align_channel,
+    )
+
+
 def _run_ashlar(grid, out, params):
     return engine.build_ashlar_stitched(
         grid, out,
@@ -85,6 +96,11 @@ def _run_ashlar(grid, out, params):
 
 
 PROCESSORS: Dict[str, Processor] = {
+    "multiview": Processor(
+        "multiview", "Stitch (multiview-stitcher, low memory)",
+        "Registers the tile overlaps (optional) and fuses chunk by chunk into an "
+        "OME-Zarr pyramid; memory stays bounded by the chunk size, not the mosaic.",
+        "multiview", _run_multiview, needs_stitch_params=True),
     "composite": Processor(
         "composite", "Composite stack (napari)",
         "Per-position TCZYX hyperstack — best for napari.",
@@ -118,9 +134,10 @@ PROCESSORS: Dict[str, Processor] = {
         "Concatenate timepoints into a TCYX hyperstack (MIP over Z).",
         "timelapse_mip", _run_timelapse_mip),
     "ashlar": Processor(
-        "ashlar", "Ashlar stitch (sub-pixel)",
-        "Sub-pixel registered stitching via ashlarUC2 (requires overlap).",
-        "ashlar", _run_ashlar, needs_ashlar_params=True),
+        "ashlar", "Ashlar stitch (OME-TIFF, mosaic in memory)",
+        "Sub-pixel registered stitching via ashlarUC2 (requires overlap) into one "
+        "OME-TIFF; the whole mosaic is held in memory.",
+        "ashlar", _run_ashlar, needs_stitch_params=True),
 }
 
 # Order presented in the GUI.

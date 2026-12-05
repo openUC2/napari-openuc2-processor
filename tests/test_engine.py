@@ -64,7 +64,7 @@ def test_run_processors_multi(tiles_2x1_2c, tmp_path):
 def test_registry_has_all_modes():
     expected = {
         "composite", "stitch", "mip", "mip-composite", "focus",
-        "tile-config", "timelapse", "timelapse-mip", "ashlar",
+        "tile-config", "timelapse", "timelapse-mip", "ashlar", "multiview",
     }
     assert expected.issubset(set(PROCESSORS))
 

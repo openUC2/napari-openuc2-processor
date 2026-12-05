@@ -82,8 +82,8 @@ class ProcessorWidget(QWidget):
             proc = PROCESSORS[key]
             cb = QCheckBox(proc.label)
             cb.setToolTip(proc.description)
-            if key == "composite":
-                cb.setChecked(True)  # a sensible default
+            if key == "multiview":
+                cb.setChecked(True)  # the default stitcher: bounded memory
             cb.toggled.connect(self._update_advanced_enabled)
             self._mode_checks[key] = cb
             modes_layout.addWidget(cb)
@@ -107,9 +107,14 @@ class ProcessorWidget(QWidget):
         prep.addRow("Rotate (CCW)", self.rotate_combo)
         layout.addWidget(prep_box)
 
-        # -- advanced / ashlar params --------------------------------------
-        self.adv_box = QGroupBox("Advanced (ashlar + discovery)")
+        # -- advanced / stitching params ------------------------------------
+        self.adv_box = QGroupBox("Advanced (stitching + discovery)")
         adv = QFormLayout(self.adv_box)
+        self.register_check = QCheckBox("Register overlaps (multiview-stitcher)")
+        self.register_check.setToolTip(
+            "Off: tiles are fused at their stage positions, without phase correlation.")
+        self.register_check.setChecked(True)
+        adv.addRow(self.register_check)
         self.pixel_spin = QDoubleSpinBox()
         self.pixel_spin.setDecimals(4)
         self.pixel_spin.setRange(0.0001, 1000.0)
@@ -180,13 +185,13 @@ class ProcessorWidget(QWidget):
         return [k for k, cb in self._mode_checks.items() if cb.isChecked()]
 
     def _update_advanced_enabled(self) -> None:
-        any_ashlar = any(
-            PROCESSORS[k].needs_ashlar_params for k in self._selected_keys()
-        )
+        selected = self._selected_keys()
+        stitching = any(PROCESSORS[k].needs_stitch_params for k in selected)
         self.adv_box.setEnabled(True)
-        self.pixel_spin.setEnabled(any_ashlar)
-        self.shift_spin.setEnabled(any_ashlar)
-        self.align_spin.setEnabled(any_ashlar)
+        self.register_check.setEnabled("multiview" in selected)
+        self.pixel_spin.setEnabled(stitching)
+        self.shift_spin.setEnabled(stitching)
+        self.align_spin.setEnabled(stitching)
 
     def _on_run(self) -> None:
         input_dir = self.input_edit.text().strip()
@@ -204,6 +209,7 @@ class ProcessorWidget(QWidget):
             pixel_size=self.pixel_spin.value(),
             maximum_shift=self.shift_spin.value(),
             align_channel=self.align_spin.value(),
+            register=self.register_check.isChecked(),
             flip_x=self.flip_x_check.isChecked(),
             flip_y=self.flip_y_check.isChecked(),
             rotate=int(self.rotate_combo.currentData()),
